@@ -4324,4 +4324,54 @@ async function iniciar() {
 iniciar();
 })();
 </script>
+
+<!-- === SSO con FACES Resultados (pase temporal; la clave nunca viaja) === -->
+<script>
+(function(){
+  // Solo cuando PLANIFICA se abre DENTRO de otra página (el iframe de Resultados).
+  if (window.parent === window) return;
+  var PARENT_RE = /^https:\/\/faces-resultados(--[a-z0-9-]+)?\.(web\.app|firebaseapp\.com)$/;
+
+  // Overlay para que NO se vea el login mientras conecta.
+  var ov = document.createElement('div');
+  ov.id = 'sso-overlay';
+  ov.setAttribute('style','position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#fff;color:#3F3F3F;font:600 15px/1.4 system-ui,Segoe UI,Arial,sans-serif');
+  ov.textContent = 'Conectando con FACES…';
+  function quitarOverlay(){ if (ov && ov.parentNode) ov.parentNode.removeChild(ov); }
+  (document.body || document.documentElement).appendChild(ov);
+
+  // Espera a que Firebase esté inicializado.
+  function conFirebase(cb){
+    if (window.firebase && firebase.apps && firebase.apps.length) return cb();
+    var t = setInterval(function(){ if (window.firebase && firebase.apps && firebase.apps.length){ clearInterval(t); cb(); } }, 120);
+    setTimeout(function(){ clearInterval(t); }, 8000);
+  }
+
+  conFirebase(function(){
+    // Cuando hay sesión (por el pase o porque ya había), la app muestra el tablero
+    // con su propio onAuthStateChanged: aquí solo quitamos el overlay.
+    firebase.auth().onAuthStateChanged(function(u){ if (u) quitarOverlay(); });
+
+    // Recibe el "pase" (custom token) del padre y entra.
+    window.addEventListener('message', function(ev){
+      if (!PARENT_RE.test(ev.origin)) return;
+      if (!ev.data || ev.data.type !== 'faces-planif' || !ev.data.token) return;
+      firebase.auth().signInWithCustomToken(ev.data.token).catch(function(e){
+        console.warn('[SSO] no se pudo entrar con el pase:', e && e.message);
+        quitarOverlay(); // deja ver el login normal como respaldo
+      });
+    });
+
+    // Pide el pase al padre (reintenta por si aún no está listo).
+    var intentos = 0;
+    function pedir(){ try { window.parent.postMessage({ type: 'faces-planif-ready' }, '*'); } catch(e){} }
+    pedir();
+    var iv = setInterval(function(){
+      if (firebase.auth().currentUser){ clearInterval(iv); return; }
+      if (++intentos > 12){ clearInterval(iv); quitarOverlay(); return; } // ~10 s: muestra login si no llegó el pase
+      pedir();
+    }, 800);
+  });
+})();
+</script>
 </body></html>
